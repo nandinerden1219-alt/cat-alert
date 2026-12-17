@@ -1,0 +1,8 @@
+.env
+.venv/
+me.npy
+unsent/
+alarm.wav
+__pycache__/
+Face Alert.app/
+history.log
