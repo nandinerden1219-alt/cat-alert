@@ -45,6 +45,8 @@ HIDDEN_AFTER = 10
 # Measured here: covered 2-6, a dim room in the evening 12-18, daylight 50-900. A visible face overrides it.
 COVERED = 8
 ALARM_VOLUME = 50  # percent while the alarm rings, even if the Mac is muted; never lowers a louder Mac
+REST_AFTER_QUIET = 3  # the camera stays off while you type, and comes back after this many quiet seconds
+WARM_UP = 1  # seconds of dark, unsettled pictures to drop after the camera turns on
 SAMPLES = 30
 
 
@@ -204,18 +206,30 @@ def open_camera():
     # 1280x720 rather than full size; 640x480 saved nothing measurable, and OpenCV on a Mac cannot change the frame rate
     camera.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-    log("INFO", "camera opened", width=camera.get(cv2.CAP_PROP_FRAME_WIDTH),
-        height=camera.get(cv2.CAP_PROP_FRAME_HEIGHT))
     return camera
 
 
-def frames():
-    camera = open_camera()
+def warm_up(camera):
+    start = time.monotonic()
+    while time.monotonic() - start < WARM_UP:
+        camera.read()
+    return camera
+
+
+def frames(rest=lambda: False):
+    """Pictures from the camera. While rest() says so, the camera is off."""
+    camera = warm_up(open_camera())
+    log("INFO", "camera opened", width=camera.get(cv2.CAP_PROP_FRAME_WIDTH), height=camera.get(cv2.CAP_PROP_FRAME_HEIGHT))
     failures = 0
     try:
         while failures < 30:
             if os.getppid() == 1:  # the cat app died: do not leave the camera on
                 return
+            if rest():
+                camera.release()
+                while rest():
+                    time.sleep(PAUSE)
+                camera = warm_up(open_camera())
             ok, frame = camera.read()
             if ok:
                 failures = 0
@@ -261,8 +275,20 @@ def watch():
     streak, last_photo, last_ring, sound, state, gone = 0, -math.inf, -math.inf, None, None, False
     desk_empty, blind, blind_since, clear, volume_before = False, 0, 0, None, None
     last_me = time.monotonic()  # you started it, so you are here
+
+    resting, me_in_view = False, False
+
+    def typing():
+        """You were in the last picture and keep typing: the camera can rest. Each touch counts as seeing you."""
+        nonlocal last_me, resting
+        now, idle = time.monotonic(), idle_seconds()
+        resting = idle < REST_AFTER_QUIET and (resting or me_in_view)
+        if resting:
+            last_me = max(last_me, now - idle)
+        return resting
+
     try:
-        for frame in frames():
+        for frame in frames(typing):
             now = time.monotonic()
             sharp = detail(frame)
             faces = [(is_stranger(vector, me), close) for vector, close in find_faces(frame, *models)]
@@ -272,7 +298,8 @@ def watch():
                 blind_since = blind_since if blind else now
                 blind += 1
             covered = blind >= 2
-            if any(not unknown for unknown, _ in faces):
+            me_in_view = any(not unknown for unknown, _ in faces)
+            if me_in_view:
                 last_me, desk_empty = now, False
             away = now - last_me >= OWNER_GONE
             if away != gone:

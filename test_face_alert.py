@@ -42,22 +42,32 @@ assert not fa.at_screen([590, 100, 80, 100], 640, 360)
 assert not fa.at_screen([100, 5, 80, 100], 640, 360)
 
 
-volumes = []
+volumes, rested = [], []
+
+
+def calm(result):
+    """No alarm, no photo, no lock."""
+    heard, sent = result
+    return set(heard) <= {"watching"} and not sent
 
 
 def watch(seen):
     """Runs watch() on made-up frames: "." nobody, "m" me, "b" a stranger behind me,
     "s" one at the screen, "t" me and one at the screen together, "k" nobody in sight but keys pressed,
-    "c" camera covered, "C" covered and keys pressed, "!" stopped,
+    "c" camera covered, "C" covered and keys pressed, "!" stopped, "o" me, not typing,
     "d" me typing in a room as dark as a covered camera."""
     clock, heard, sent = [0.0], [], []
     volumes.clear()
+    rested.clear()
     owner, other = np.eye(128)[1], np.eye(128)[50]
-    faces = {".": [], "m": [(owner, True)], "b": [(other, False)], "s": [(other, True)], "t": [(owner, True), (other, True)], "k": [], "c": [], "C": [], "d": [(owner, True)]}
+    faces = {".": [], "m": [(owner, True)], "b": [(other, False)], "s": [(other, True)], "t": [(owner, True), (other, True)], "o": [(owner, True)], "k": [], "c": [], "C": [], "d": [(owner, True)]}
 
-    def frames():
+    def frames(rest):
         for i in range(len(seen)):
             clock[0] = i * 0.2
+            if rest():
+                rested.append(i)
+                continue
             if seen[i] == "!":
                 raise KeyboardInterrupt  # like the Mac locking
             yield np.full((8, 8, 3), i * 2, np.uint8)
@@ -94,26 +104,35 @@ assert watch("t" * 60) == (["watching"], [])
 assert watch("t" * 5 + "s" * 20) == (["watching"], [])
 heard, sent = watch("t" * 15 + "s" * 45 + "t")
 assert heard == ["watching", "stranger alone", "watching"] and len(sent) == 1, (heard, sent)
-assert watch("m" * 40) == (["watching"], [])
+assert calm(watch("m" * 40))
 # someone hiding from the camera: the first key press at an empty desk rings
 assert watch("m" + "." * 80 + "k" + "." * 20) == (["watching", "owner away", "touched while away", "watching"], [81])
 # I leave: locked at 10 s; I come back and unlock with the keyboard while it does not see me yet: one alarm, then quiet
 assert watch("m" * 5 + "." * 49 + "m")[0] == ["watching"]
 assert watch("m" * 5 + "." * 50 + "k" * 30 + "m" * 5)[0] == ["watching", "owner away", "touched while away", "watching"]
 # I look down or sideways and keep typing, or stop for a few seconds: still me
-assert watch("m" * 10 + "k" * 100 + "m" * 5) == (["watching"], [])
-assert watch("m" * 5 + ("." * 40 + "k") * 2 + "m") == (["watching"], [])
+assert calm(watch("m" * 10 + "k" * 100 + "m" * 5))
+assert calm(watch("m" * 5 + ("." * 40 + "k") * 2 + "m"))
 # a covered camera alone is fine; one touch with it covered locks at once, and the photo is the last clear one
 # a stranger in plain sight gets 2 s of cats, but touching the Mac locks at once
 assert watch("m" + "." * 80 + "s" * 15 + "k" + "." * 15)[0] == ["watching", "owner away", "stranger alone", "touched while away", "watching"]
-assert watch("m" * 5 + "c" * 40 + "m") == (["watching"], [])
-assert watch("m" * 5 + "c" * 3 + "C" + "c" * 15) == (["watching", "camera covered", "watching"], [4])
+assert calm(watch("m" * 5 + "c" * 40 + "m"))
+assert watch("o" * 5 + "c" * 3 + "C" + "c" * 15) == (["watching", "camera covered", "watching"], [4])
 try:
-    watch("m" * 5 + "c" * 3 + "C!")
+    watch("o" * 5 + "c" * 3 + "C!")
 except KeyboardInterrupt:
     pass
 assert volumes == [(50, False), (13, True)], volumes  # stopped mid-alarm: volume given back
-assert watch("m" * 5 + "d" * 60) == (["watching"], [])  # dark, but my face shows: not covered
+assert calm(watch("m" * 5 + "d" * 60))  # dark, but my face shows: not covered
+# the camera rests while I type after it saw me, and is back 3 s after I stop; it then sees I am gone
+heard, _ = watch("m" * 3 + "k" * 20 + "." * 80)
+assert rested == list(range(1, 23 + 14)), rested  # off from the 2nd look until 3 s after the last key
+assert heard == ["watching", "owner away"], heard
+# never for a stranger, nor for someone typing at an empty desk
+watch("." * 30 + "s" * 15 + "k" * 10)
+assert rested == [], rested
+watch("m" + "." * 80 + "k" * 10)
+assert max(rested) < 80, rested  # only my own typing at the start
 assert watch("CCCC" + "m") == (["watching"], [])  # still warming up
 hand = cv2.GaussianBlur(np.random.default_rng(0).integers(0, 60, (720, 1280, 3), np.uint8), (0, 0), 3)
 room = cv2.resize(np.random.default_rng(0).integers(0, 255, (18, 32, 3), np.uint8), (1280, 720))

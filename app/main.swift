@@ -96,13 +96,10 @@ let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "De
 
 struct Screen: View {
     @ObservedObject var watcher: Watcher
-    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         VStack(spacing: 2) {
-            TimelineView(.animation(minimumInterval: watcher.mood == .angry ? 1 / 20 : 1 / 8, paused: still)) { time in
-                PetView(mood: watcher.mood, t: still ? 1 : time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600))
-            }
+            PetView(mood: watcher.mood, t: 1)  // still on purpose: redrawing it all day cost ~6% CPU
             if !watcher.note.isEmpty {
                 Text(watcher.note).font(.system(size: 11, weight: .medium)).foregroundStyle(.black)
                     .multilineTextAlignment(.center).lineLimit(4)
